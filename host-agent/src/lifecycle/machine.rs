@@ -1,4 +1,3 @@
-
 #[cfg(test)]
 mod tests {
     use super::super::state::VmState::*;
@@ -33,4 +32,3 @@ mod tests {
         assert!(Pending.can_transition_to(Terminating));
     }
 }
-

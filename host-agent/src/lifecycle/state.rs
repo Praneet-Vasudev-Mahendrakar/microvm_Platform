@@ -1,16 +1,7 @@
-
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VmState {
     Pending,
@@ -25,10 +16,7 @@ pub enum VmState {
 #[derive(Debug, Error)]
 pub enum StateError {
     #[error("Invalid VM transition: {from:?} -> {to:?}")]
-    InvalidTransition {
-        from: VmState,
-        to: VmState,
-    },
+    InvalidTransition { from: VmState, to: VmState },
 }
 
 impl VmState {
@@ -61,4 +49,3 @@ impl VmState {
         }
     }
 }
-

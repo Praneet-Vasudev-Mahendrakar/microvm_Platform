@@ -1,11 +1,9 @@
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 pub mod repository;
 
-pub async fn create_pool(
-    database_path: &str,
-) -> Result<SqlitePool, sqlx::Error> {
+pub async fn create_pool(database_path: &str) -> Result<SqlitePool, sqlx::Error> {
     let options = SqliteConnectOptions::new()
         .filename(database_path)
         .create_if_missing(true);
@@ -16,10 +14,6 @@ pub async fn create_pool(
         .await
 }
 
-pub async fn run_migrations(
-    pool: &SqlitePool,
-) -> Result<(), sqlx::migrate::MigrateError> {
-    sqlx::migrate!("./migrations")
-        .run(pool)
-        .await
+pub async fn run_migrations(pool: &SqlitePool) -> Result<(), sqlx::migrate::MigrateError> {
+    sqlx::migrate!("./migrations").run(pool).await
 }

@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use sqlx::{Row, SqlitePool};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -59,12 +59,10 @@ impl VmRepository {
     }
 
     pub async fn get_vm(&self, id: &str) -> Result<VmRecord> {
-        let row = sqlx::query(
-            "SELECT * FROM vms WHERE id = ?"
-        )
-        .bind(id)
-        .fetch_one(&self.pool)
-        .await?;
+        let row = sqlx::query("SELECT * FROM vms WHERE id = ?")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
 
         let state_string: String = row.try_get("state")?;
 
@@ -142,9 +140,9 @@ fn encode_state(state: VmState) -> Result<String> {
 }
 
 fn decode_state(value: &str) -> Result<VmState> {
-    Ok(serde_json::from_value(
-        serde_json::Value::String(value.to_owned()),
-    )?)
+    Ok(serde_json::from_value(serde_json::Value::String(
+        value.to_owned(),
+    ))?)
 }
 
 #[cfg(test)]
@@ -159,10 +157,7 @@ mod tests {
             .await
             .unwrap();
 
-        sqlx::migrate!("./migrations")
-            .run(&pool)
-            .await
-            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
 
         VmRepository::new(pool)
     }
@@ -196,12 +191,7 @@ mod tests {
             .unwrap();
 
         let vm = repo
-            .transition_vm(
-                "vm-002",
-                VmState::Pending,
-                VmState::Creating,
-                1,
-            )
+            .transition_vm("vm-002", VmState::Pending, VmState::Creating, 1)
             .await
             .unwrap();
 
@@ -217,22 +207,12 @@ mod tests {
             .await
             .unwrap();
 
-        repo.transition_vm(
-            "vm-003",
-            VmState::Pending,
-            VmState::Creating,
-            1,
-        )
-        .await
-        .unwrap();
+        repo.transition_vm("vm-003", VmState::Pending, VmState::Creating, 1)
+            .await
+            .unwrap();
 
         let result = repo
-            .transition_vm(
-                "vm-003",
-                VmState::Pending,
-                VmState::Creating,
-                1,
-            )
+            .transition_vm("vm-003", VmState::Pending, VmState::Creating, 1)
             .await;
 
         assert!(result.is_err());
@@ -252,12 +232,7 @@ mod tests {
             .unwrap();
 
         let result = repo
-            .transition_vm(
-                "vm-004",
-                VmState::Pending,
-                VmState::Running,
-                1,
-            )
+            .transition_vm("vm-004", VmState::Pending, VmState::Running, 1)
             .await;
 
         assert!(result.is_err());
@@ -276,9 +251,7 @@ mod tests {
             .await
             .unwrap();
 
-        let result = repo
-            .create_vm("vm-006", "host-001", "request-005")
-            .await;
+        let result = repo.create_vm("vm-006", "host-001", "request-005").await;
 
         assert!(result.is_err());
     }

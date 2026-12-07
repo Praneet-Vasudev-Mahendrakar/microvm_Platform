@@ -4,36 +4,36 @@ mod persistence;
 mod recovery;
 mod runtime;
 
+use lifecycle::manager::LifecycleManager;
 use persistence::repository::VmRepository;
+use runtime::VmConfig;
+use runtime::mock::MockRuntime;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt().with_env_filter("info").init();
+
     println!("Starting MicroVM Host Agent...");
 
-    // 1. Connect to SQLite
     let pool = persistence::create_pool("host-agent.db").await?;
-
-    // 2. Apply database migrations
     persistence::run_migrations(&pool).await?;
 
-    println!("Database connected successfully.");
-
-    // 3. Initialize repository
     let repository = VmRepository::new(pool);
+    let manager = LifecycleManager::new(repository, MockRuntime);
 
-    // 4. Create a test VM record
-    let vm = repository
-        .create_vm(
-            "vm-demo-001",
-            "host-001",
-            "startup-demo-001",
+    let vm_id = manager
+        .provision(
+            VmConfig {
+                vm_id: String::new(),
+                vcpu: 1,
+                memory_mb: 128,
+            },
+            "request-demo-001",
         )
         .await?;
 
-    println!("VM created successfully!");
-    println!("VM ID: {}", vm.id);
-    println!("VM State: {:?}", vm.state);
-    println!("Generation: {}", vm.generation);
+    println!("VM provisioning completed successfully!");
+    println!("Generated VM ID: {vm_id}");
 
     Ok(())
 }

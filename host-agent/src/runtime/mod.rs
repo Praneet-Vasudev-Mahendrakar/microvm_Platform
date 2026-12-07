@@ -1,3 +1,11 @@
+/*
+Our lifecycle manager should not know whether the VM runs through:
+- A mock implementation.
+- Firecracker.
+- Another future virtualization backend.
+It only needs to know that it can create, boot, and terminate a VM.
+*/
+
 pub mod mock;
 
 use anyhow::Result;
