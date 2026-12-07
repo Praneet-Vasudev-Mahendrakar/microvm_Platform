@@ -1,0 +1,25 @@
+pub mod mock;
+
+use anyhow::Result;
+use async_trait::async_trait;
+
+#[derive(Debug, Clone)]
+pub struct VmConfig {
+    pub vm_id: String,
+    pub vcpu: u8,
+    pub memory_mb: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct RuntimeVm {
+    pub pid: Option<i64>,
+}
+
+#[async_trait]
+pub trait VmRuntime: Send + Sync {
+    async fn create(&self, config: &VmConfig) -> Result<RuntimeVm>;
+
+    async fn boot(&self, config: &VmConfig) -> Result<()>;
+
+    async fn terminate(&self, vm_id: &str) -> Result<()>;
+}
