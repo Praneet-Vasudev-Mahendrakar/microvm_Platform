@@ -16,8 +16,14 @@ pub struct VmRecord {
     pub created_at: String,
     pub updated_at: String,
     pub error: Option<String>,
+    pub vcpu: i64,
+    pub memory_mb: i64,
 }
-
+#[derive(Debug)]
+pub struct CreateVmResult {
+    pub vm: VmRecord,
+    pub created: bool,
+}
 pub struct VmRepository {
     pool: SqlitePool,
 }
@@ -25,6 +31,83 @@ pub struct VmRepository {
 impl VmRepository {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
+    }
+    pub async fn create_or_get_vm(
+        &self,
+        id: &str,
+        host_id: &str,
+        idempotency_key: &str,
+        vcpu: u8,
+        memory_mb: u32,
+    ) -> Result<CreateVmResult> {
+        let now = current_timestamp();
+
+        let mut tx = self.pool.begin().await?;
+
+        // Try to create the VM. A duplicate idempotency key
+        // leaves the existing record unchanged.
+        sqlx::query(
+            r#"
+        INSERT INTO vms (
+            id, state, generation, host_id,
+            idempotency_key, created_at, updated_at,
+            vcpu, memory_mb
+        )
+        VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(host_id, idempotency_key) DO NOTHING
+        "#,
+        )
+        .bind(id)
+        .bind(encode_state(VmState::Pending)?)
+        .bind(host_id)
+        .bind(idempotency_key)
+        .bind(&now)
+        .bind(&now)
+        .bind(i64::from(vcpu))
+        .bind(i64::from(memory_mb))
+        .execute(&mut *tx)
+        .await?;
+
+        let row = sqlx::query(
+            r#"
+        SELECT *
+        FROM vms
+        WHERE host_id = ? AND idempotency_key = ?
+        "#,
+        )
+        .bind(host_id)
+        .bind(idempotency_key)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let existing_vcpu: i64 = row.try_get("vcpu")?;
+        let existing_memory_mb: i64 = row.try_get("memory_mb")?;
+
+        if existing_vcpu != i64::from(vcpu) || existing_memory_mb != i64::from(memory_mb) {
+            anyhow::bail!("Idempotency key reused with different VM configuration");
+        }
+
+        let vm_id: String = row.try_get("id")?;
+
+        let vm = VmRecord {
+            id: vm_id.clone(),
+            state: decode_state(&row.try_get::<String, _>("state")?)?,
+            generation: row.try_get("generation")?,
+            host_id: row.try_get("host_id")?,
+            vcpu: existing_vcpu,
+            memory_mb: existing_memory_mb,
+            pid: row.try_get("pid")?,
+            process_start_time: row.try_get("process_start_time")?,
+            idempotency_key: row.try_get("idempotency_key")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+            error: row.try_get("error")?,
+        };
+
+        let created = vm_id == id;
+        tx.commit().await?;
+
+        Ok(CreateVmResult { vm, created })
     }
 
     pub async fn create_vm(
@@ -71,6 +154,8 @@ impl VmRepository {
             state: decode_state(&state_string)?,
             generation: row.try_get("generation")?,
             host_id: row.try_get("host_id")?,
+            vcpu: row.try_get("vcpu")?,
+            memory_mb: row.try_get("memory_mb")?,
             pid: row.try_get("pid")?,
             process_start_time: row.try_get("process_start_time")?,
             idempotency_key: row.try_get("idempotency_key")?,

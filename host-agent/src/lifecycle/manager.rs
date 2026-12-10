@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Result, bail};
 use uuid::Uuid;
 
 use crate::lifecycle::state::VmState;
@@ -19,14 +19,41 @@ impl<R: VmRuntime> LifecycleManager<R> {
     }
 
     pub async fn provision(&self, mut config: VmConfig, idempotency_key: &str) -> Result<String> {
-        // Generate a globally unique VM ID.
-        let vm_id = Uuid::new_v4().to_string();
-        config.vm_id = vm_id.clone();
+        // Generate a candidate ID. The database decides whether
+        // this request creates a new VM or reuses an existing one.
+        let candidate_id = Uuid::new_v4().to_string();
 
-        let mut vm = self
+        let result = self
             .repository
-            .create_vm(&vm_id, "host-001", idempotency_key)
+            .create_or_get_vm(
+                &candidate_id,
+                "host-001",
+                idempotency_key,
+                config.vcpu,
+                config.memory_mb,
+            )
             .await?;
+
+        // An existing request must never create another runtime.
+        if !result.created {
+            match result.vm.state {
+                VmState::Ready | VmState::Running => {
+                    return Ok(result.vm.id);
+                }
+                state => {
+                    bail!(
+                        "VM {} already exists in state {:?}; recovery or reconciliation is required",
+                        result.vm.id,
+                        state
+                    );
+                }
+            }
+        }
+
+        // Configure the runtime with the database-assigned VM ID.
+        config.vm_id = result.vm.id.clone();
+
+        let mut vm = result.vm;
 
         // Pending -> Creating
         vm = self
@@ -34,7 +61,7 @@ impl<R: VmRuntime> LifecycleManager<R> {
             .transition_vm(&vm.id, VmState::Pending, VmState::Creating, vm.generation)
             .await?;
 
-        // Create runtime resources
+        // Create VM resources.
         self.runtime.create(&config).await?;
 
         // Creating -> Booting
@@ -43,7 +70,7 @@ impl<R: VmRuntime> LifecycleManager<R> {
             .transition_vm(&vm.id, VmState::Creating, VmState::Booting, vm.generation)
             .await?;
 
-        // Boot VM
+        // Boot VM.
         self.runtime.boot(&config).await?;
 
         // Booting -> Ready
@@ -51,6 +78,6 @@ impl<R: VmRuntime> LifecycleManager<R> {
             .transition_vm(&vm.id, VmState::Booting, VmState::Ready, vm.generation)
             .await?;
 
-        Ok(vm_id)
+        Ok(config.vm_id)
     }
 }
