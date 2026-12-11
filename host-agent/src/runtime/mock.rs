@@ -1,7 +1,7 @@
-
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use async_trait::async_trait;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Mutex;
 use tracing::info;
 
@@ -12,7 +12,8 @@ pub struct MockRuntime {
     pub fail_create: bool,
     pub fail_boot: bool,
     pub fail_terminate: bool,
-    vm_states: Mutex<HashMap<String, RuntimeStatus>>,
+    pub fail_terminate_for: HashSet<String>,
+    pub(crate) vm_states: Mutex<HashMap<String, RuntimeStatus>>,
 }
 
 #[async_trait]
@@ -48,7 +49,7 @@ impl VmRuntime for MockRuntime {
         self.vm_states
             .lock()
             .map_err(|_| anyhow::anyhow!("Mock runtime state lock poisoned"))?
-            .insert(config.vm_id.clone(), RuntimeStatus::Running);
+            .insert(config.vm_id.clone(), RuntimeStatus::Ready);
 
         info!(vm_id = %config.vm_id, "Mock VM boot completed");
 
@@ -61,19 +62,15 @@ impl VmRuntime for MockRuntime {
             .lock()
             .map_err(|_| anyhow::anyhow!("Mock runtime state lock poisoned"))?;
 
-        Ok(states
-            .get(vm_id)
-            .copied()
-            .unwrap_or(RuntimeStatus::Absent))
+        Ok(states.get(vm_id).copied().unwrap_or(RuntimeStatus::Absent))
     }
 
     async fn terminate(&self, vm_id: &str) -> Result<()> {
         info!(vm_id = %vm_id, "Mock VM termination started");
 
-        if self.fail_terminate {
+        if self.fail_terminate || self.fail_terminate_for.contains(vm_id) {
             bail!("Mock VM cleanup failed");
         }
-
         self.vm_states
             .lock()
             .map_err(|_| anyhow::anyhow!("Mock runtime state lock poisoned"))?
@@ -82,5 +79,46 @@ impl VmRuntime for MockRuntime {
         info!(vm_id = %vm_id, "Mock VM terminated");
 
         Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_runtime_inspection_lifecycle() {
+        let runtime = MockRuntime::default();
+
+        let config = VmConfig {
+            vm_id: "vm-inspect-001".to_string(),
+            vcpu: 1,
+            memory_mb: 128,
+        };
+
+        assert_eq!(
+            runtime.inspect(&config.vm_id).await.unwrap(),
+            RuntimeStatus::Absent
+        );
+
+        runtime.create(&config).await.unwrap();
+
+        assert_eq!(
+            runtime.inspect(&config.vm_id).await.unwrap(),
+            RuntimeStatus::Created
+        );
+
+        runtime.boot(&config).await.unwrap();
+
+        assert_eq!(
+            runtime.inspect(&config.vm_id).await.unwrap(),
+            RuntimeStatus::Ready
+        );
+
+        runtime.terminate(&config.vm_id).await.unwrap();
+
+        assert_eq!(
+            runtime.inspect(&config.vm_id).await.unwrap(),
+            RuntimeStatus::Absent
+        );
     }
 }

@@ -26,6 +26,7 @@ pub struct CreateVmResult {
     pub created: bool,
 }
 
+#[derive(Clone)]
 pub struct VmRepository {
     pool: SqlitePool,
 }
