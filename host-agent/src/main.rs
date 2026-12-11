@@ -19,7 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     persistence::run_migrations(&pool).await?;
 
     let repository = VmRepository::new(pool);
-    let manager = LifecycleManager::new(repository, MockRuntime);
+    let manager = LifecycleManager::new(repository, MockRuntime::default());
 
     let vm_id = manager
         .provision(
