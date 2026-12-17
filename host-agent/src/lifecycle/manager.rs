@@ -172,30 +172,30 @@ impl<R: VmRuntime> LifecycleManager<R> {
         }
 
         vm = match self
-        .repository
-        .transition_vm(&vm.id, VmState::Creating, VmState::Booting, vm.generation)
-        .await
-    {
-        Ok(updated_vm) => updated_vm,
-        Err(transition_error) => {
-            let cleanup_result = self
-                .handle_provision_failure(
-                    &vm.id,
-                    anyhow::anyhow!(
-                        "Failed to persist Creating -> Booting transition: {transition_error:#}"
-                    ),
-                )
-                .await;
+            .repository
+            .transition_vm(&vm.id, VmState::Creating, VmState::Booting, vm.generation)
+            .await
+        {
+            Ok(updated_vm) => updated_vm,
+            Err(transition_error) => {
+                let cleanup_result = self
+                    .handle_provision_failure(
+                        &vm.id,
+                        anyhow::anyhow!(
+                            "Failed to persist Creating -> Booting transition: {transition_error:#}"
+                        ),
+                    )
+                    .await;
 
-            return match cleanup_result {
-                Ok(()) => Err(transition_error),
-                Err(cleanup_error) => Err(anyhow::anyhow!(
-                    "State transition failed: {transition_error:#}; \
+                return match cleanup_result {
+                    Ok(()) => Err(transition_error),
+                    Err(cleanup_error) => Err(anyhow::anyhow!(
+                        "State transition failed: {transition_error:#}; \
                     cleanup also failed: {cleanup_error:#}"
-                )),
-            };
-        }
-    };
+                    )),
+                };
+            }
+        };
 
         // Runtime boot failure.
         if let Err(error) = self.runtime.boot(&config).await {
@@ -211,9 +211,31 @@ impl<R: VmRuntime> LifecycleManager<R> {
             };
         }
 
-        self.repository
+        match self
+            .repository
             .transition_vm(&vm.id, VmState::Booting, VmState::Ready, vm.generation)
-            .await?;
+            .await
+        {
+            Ok(_) => {}
+            Err(transition_error) => {
+                let cleanup_result = self
+                    .handle_provision_failure(
+                        &vm.id,
+                        anyhow::anyhow!(
+                            "Failed to persist Booting -> Ready transition: {transition_error:#}"
+                        ),
+                    )
+                    .await;
+
+                return match cleanup_result {
+                    Ok(()) => Err(transition_error),
+                    Err(cleanup_error) => Err(anyhow::anyhow!(
+                        "State transition failed: {transition_error:#}; \
+                 cleanup also failed: {cleanup_error:#}"
+                    )),
+                };
+            }
+        }
 
         Ok(config.vm_id)
     }
@@ -253,6 +275,114 @@ mod tests {
             .fetch_one(pool)
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_create_transition_failure_cleans_up_runtime() {
+        let runtime = MockRuntime::default();
+        let (manager, pool) = setup(runtime).await;
+
+        // Inject a failure only for Creating -> Booting.
+        sqlx::query(
+            r#"
+        CREATE TRIGGER fail_creating_to_booting
+        BEFORE UPDATE OF state ON vms
+        WHEN OLD.state = 'creating' AND NEW.state = 'booting'
+        BEGIN
+            SELECT RAISE(ABORT, 'injected transition failure');
+        END;
+        "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let result = manager
+            .provision(
+                VmConfig {
+                    vm_id: String::new(),
+                    vcpu: 2,
+                    memory_mb: 512,
+                },
+                "transition-failure-test",
+            )
+            .await;
+
+        // Provisioning must report failure.
+        assert!(result.is_err());
+
+        // Find the VM created for this request.
+        let vm_id: String = sqlx::query_scalar("SELECT id FROM vms WHERE idempotency_key = ?")
+            .bind("transition-failure-test")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        // Database must record successful cleanup.
+        assert_eq!(
+            get_state(&pool, "transition-failure-test").await,
+            "terminated"
+        );
+
+        // Runtime must no longer contain the VM.
+        assert_eq!(
+            manager.runtime.inspect(&vm_id).await.unwrap(),
+            crate::runtime::RuntimeStatus::Absent
+        );
+    }
+
+    #[tokio::test]
+    async fn test_boot_transition_failure_cleans_up_runtime() {
+        let runtime = MockRuntime::default();
+        let (manager, pool) = setup(runtime).await;
+
+        // Inject a failure only for Creating -> Booting.
+        sqlx::query(
+            r#"
+        CREATE TRIGGER fail_booting_to_ready
+        BEFORE UPDATE OF state ON vms
+        WHEN OLD.state = 'booting' AND NEW.state = 'ready'
+        BEGIN
+          SELECT RAISE(ABORT, 'injected transition failure');
+        END;
+         "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let result = manager
+            .provision(
+                VmConfig {
+                    vm_id: String::new(),
+                    vcpu: 2,
+                    memory_mb: 512,
+                },
+                "boot-transition-failure-test",
+            )
+            .await;
+
+        // Provisioning must report failure.
+        assert!(result.is_err());
+
+        // Find the VM created for this request.
+        let vm_id: String = sqlx::query_scalar("SELECT id FROM vms WHERE idempotency_key = ?")
+            .bind("boot-transition-failure-test")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        // Database must record successful cleanup.
+        assert_eq!(
+            get_state(&pool, "boot-transition-failure-test").await,
+            "terminated"
+        );
+
+        // Runtime must no longer contain the VM.
+        assert_eq!(
+            manager.runtime.inspect(&vm_id).await.unwrap(),
+            crate::runtime::RuntimeStatus::Absent
+        );
     }
 
     #[tokio::test]

@@ -450,7 +450,6 @@ mod tests {
         assert!(result.is_err());
     }
 
-
     #[tokio::test]
     async fn test_different_idempotency_keys_create_separate_vms() {
         let repo = setup_test_repository().await;
