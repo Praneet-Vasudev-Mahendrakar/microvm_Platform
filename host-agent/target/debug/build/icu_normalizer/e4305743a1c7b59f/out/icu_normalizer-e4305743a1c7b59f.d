@@ -1,0 +1,10 @@
+/home/pes1ug23cs440/microvm-platform/host-agent/target/debug/build/icu_normalizer/e4305743a1c7b59f/out/icu_normalizer-e4305743a1c7b59f.d: /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/lib.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/properties.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/provider.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/uts46.rs
+
+/home/pes1ug23cs440/microvm-platform/host-agent/target/debug/build/icu_normalizer/e4305743a1c7b59f/out/libicu_normalizer-e4305743a1c7b59f.rlib: /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/lib.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/properties.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/provider.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/uts46.rs
+
+/home/pes1ug23cs440/microvm-platform/host-agent/target/debug/build/icu_normalizer/e4305743a1c7b59f/out/libicu_normalizer-e4305743a1c7b59f.rmeta: /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/lib.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/properties.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/provider.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/uts46.rs
+
+/home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/lib.rs:
+/home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/properties.rs:
+/home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/provider.rs:
+/home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_normalizer-2.4.0/src/uts46.rs:

@@ -1,0 +1,10 @@
+/home/pes1ug23cs440/microvm-platform/host-agent/target/debug/build/unicase/41b2390a5284724c/out/unicase-41b2390a5284724c.d: /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/lib.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/ascii.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/unicode/mod.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/unicode/map.rs
+
+/home/pes1ug23cs440/microvm-platform/host-agent/target/debug/build/unicase/41b2390a5284724c/out/libunicase-41b2390a5284724c.rlib: /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/lib.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/ascii.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/unicode/mod.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/unicode/map.rs
+
+/home/pes1ug23cs440/microvm-platform/host-agent/target/debug/build/unicase/41b2390a5284724c/out/libunicase-41b2390a5284724c.rmeta: /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/lib.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/ascii.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/unicode/mod.rs /home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/unicode/map.rs
+
+/home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/lib.rs:
+/home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/ascii.rs:
+/home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/unicode/mod.rs:
+/home/pes1ug23cs440/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicase-2.10.0/src/unicode/map.rs:

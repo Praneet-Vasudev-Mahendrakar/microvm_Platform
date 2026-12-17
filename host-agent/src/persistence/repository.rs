@@ -450,6 +450,29 @@ mod tests {
         assert!(result.is_err());
     }
 
+
+    #[tokio::test]
+    async fn test_different_idempotency_keys_create_separate_vms() {
+        let repo = setup_test_repository().await;
+
+        let first = repo
+            .create_or_get_vm("vm-011", "host-001", "key-one", 2, 512)
+            .await
+            .unwrap();
+
+        let second = repo
+            .create_or_get_vm("vm-012", "host-001", "key-two", 2, 512)
+            .await
+            .unwrap();
+
+        assert!(first.created);
+        assert!(second.created);
+
+        assert_ne!(first.vm.id, second.vm.id);
+        assert_eq!(first.vm.id, "vm-011");
+        assert_eq!(second.vm.id, "vm-012");
+    }
+
     #[tokio::test]
     async fn test_list_vms_by_state() {
         let repo = setup_test_repository().await;

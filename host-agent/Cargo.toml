@@ -15,4 +15,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "uuid", "migrate"] }
 anyhow = "1"
 async-trait = "0.1.92"
+tonic = { version = "0.14", features = ["transport"] }
+prost = "0.14"
+tonic-prost = "0.14"
+
+
+[build-dependencies]
+tonic-prost-build = "0.14"
 

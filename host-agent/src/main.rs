@@ -1,15 +1,19 @@
+mod grpc;
 mod lifecycle;
 mod metrics;
 mod persistence;
+mod proto;
 mod recovery;
 mod runtime;
 
-use std::sync::Arc;
-
-//use lifecycle::manager::LifecycleManager;
+use grpc::HostAgentService;
 use persistence::repository::VmRepository;
+use proto::hostagent::v1::host_agent_server::HostAgentServer;
 use recovery::RecoveryManager;
 use runtime::mock::MockRuntime;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tonic::transport::Server;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -17,39 +21,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("Starting MicroVM Host Agent");
 
-    // 1. Initialize database.
+    // 1. Initialize persistent storage.
     let pool = persistence::create_pool("host-agent.db").await?;
     persistence::run_migrations(&pool).await?;
 
     let repository = VmRepository::new(pool);
-
-    // 2. Initialize shared runtime.
     let runtime = Arc::new(MockRuntime::default());
 
-    // 3. Recover existing VMs before accepting new work.
+    // 2. Recover existing VMs before accepting requests.
     let recovery = RecoveryManager::new(repository.clone(), Arc::clone(&runtime));
 
     recovery.recover().await?;
 
     tracing::info!("VM recovery completed successfully");
 
-    tracing::info!("Host Agent initialization completed");
+    // 3. Construct the gRPC service.
+    let service = HostAgentService::new(repository, Arc::clone(&runtime));
 
-    // Temporary development provisioning.
-    /*let vm_id = manager
-        .provision(
-            runtime::VmConfig {
-                vm_id: String::new(),
-                vcpu: 1,
-                memory_mb: 128,
-            },
-            "request-demo-001",
-        )
+    // 4. Configure the listener.
+    let address: SocketAddr = std::env::var("HOST_AGENT_ADDR")
+        .unwrap_or_else(|_| "127.0.0.1:50051".to_string())
+        .parse()?;
+
+    tracing::info!("Host Agent listening on {}", address);
+
+    // 5. Start serving RPC requests.
+    Server::builder()
+        .add_service(HostAgentServer::new(service))
+        .serve(address)
         .await?;
-
-    tracing::info!(vm_id = %vm_id, "VM provisioning completed");
-    */
-    tracing::info!("Host Agent startup completed; ready for request server integration");
 
     Ok(())
 }

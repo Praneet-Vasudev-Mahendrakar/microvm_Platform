@@ -81,6 +81,45 @@ impl<R: VmRuntime> LifecycleManager<R> {
         Ok(())
     }
 
+    pub async fn terminate(&self, vm_id: &str) -> Result<()> {
+        let mut vm = self.repository.get_vm(vm_id).await?;
+
+        // Termination requests are idempotent.
+        if vm.state == VmState::Terminated {
+            return Ok(());
+        }
+
+        // Resume cleanup if an earlier attempt already entered Terminating.
+        if vm.state != VmState::Terminating {
+            vm = self
+                .repository
+                .transition_vm(vm_id, vm.state, VmState::Terminating, vm.generation)
+                .await?;
+        }
+
+        // Do not mark Terminated until runtime cleanup succeeds.
+        if let Err(cleanup_error) = self.runtime.terminate(vm_id).await {
+            let error_message = format!("VM termination cleanup failed: {cleanup_error:#}");
+
+            self.repository
+                .record_error(vm_id, VmState::Terminating, vm.generation, &error_message)
+                .await?;
+
+            return Err(anyhow::anyhow!("{error_message}"));
+        }
+
+        self.repository
+            .transition_vm(
+                vm_id,
+                VmState::Terminating,
+                VmState::Terminated,
+                vm.generation,
+            )
+            .await?;
+
+        Ok(())
+    }
+
     pub async fn provision(&self, mut config: VmConfig, idempotency_key: &str) -> Result<String> {
         let candidate_id = Uuid::new_v4().to_string();
 
@@ -132,10 +171,31 @@ impl<R: VmRuntime> LifecycleManager<R> {
             };
         }
 
-        vm = self
-            .repository
-            .transition_vm(&vm.id, VmState::Creating, VmState::Booting, vm.generation)
-            .await?;
+        vm = match self
+        .repository
+        .transition_vm(&vm.id, VmState::Creating, VmState::Booting, vm.generation)
+        .await
+    {
+        Ok(updated_vm) => updated_vm,
+        Err(transition_error) => {
+            let cleanup_result = self
+                .handle_provision_failure(
+                    &vm.id,
+                    anyhow::anyhow!(
+                        "Failed to persist Creating -> Booting transition: {transition_error:#}"
+                    ),
+                )
+                .await;
+
+            return match cleanup_result {
+                Ok(()) => Err(transition_error),
+                Err(cleanup_error) => Err(anyhow::anyhow!(
+                    "State transition failed: {transition_error:#}; \
+                    cleanup also failed: {cleanup_error:#}"
+                )),
+            };
+        }
+    };
 
         // Runtime boot failure.
         if let Err(error) = self.runtime.boot(&config).await {
@@ -275,5 +335,58 @@ mod tests {
 
         assert!(error.contains("Mock VM creation failed"));
         assert!(error.contains("Mock VM cleanup failed"));
+    }
+
+    #[tokio::test]
+    async fn test_termination_succeeds_and_is_idempotent() {
+        let (manager, pool) = setup(MockRuntime::default()).await;
+
+        let vm_id = manager
+            .provision(
+                VmConfig {
+                    vm_id: String::new(),
+                    vcpu: 1,
+                    memory_mb: 128,
+                },
+                "test-terminate-success",
+            )
+            .await
+            .unwrap();
+
+        manager.terminate(&vm_id).await.unwrap();
+
+        // A repeated request should also succeed.
+        manager.terminate(&vm_id).await.unwrap();
+
+        let state = get_state(&pool, "test-terminate-success").await;
+        assert_eq!(state, "terminated");
+    }
+
+    #[tokio::test]
+    async fn test_termination_cleanup_failure_keeps_vm_terminating() {
+        let (manager, pool) = setup(MockRuntime {
+            fail_terminate: true,
+            ..Default::default()
+        })
+        .await;
+
+        let vm_id = manager
+            .provision(
+                VmConfig {
+                    vm_id: String::new(),
+                    vcpu: 1,
+                    memory_mb: 128,
+                },
+                "test-terminate-failure",
+            )
+            .await
+            .unwrap();
+
+        let result = manager.terminate(&vm_id).await;
+
+        assert!(result.is_err());
+
+        let state = get_state(&pool, "test-terminate-failure").await;
+        assert_eq!(state, "terminating");
     }
 }

@@ -1,0 +1,51 @@
+
+syntax = "proto3";
+
+package hostagent.v1;
+
+service HostAgent {
+  rpc Provision (ProvisionRequest) returns (ProvisionResponse);
+  rpc Terminate (TerminateRequest) returns (TerminateResponse);
+  rpc GetStatus (GetStatusRequest) returns (GetStatusResponse);
+}
+
+message ProvisionRequest {
+  string idempotency_key = 1;
+  uint32 vcpu = 2;
+  uint32 memory_mb = 3;
+}
+
+message ProvisionResponse {
+  string vm_id = 1;
+  VmState state = 2;
+}
+
+message TerminateRequest {
+  string vm_id = 1;
+}
+
+message TerminateResponse {
+  string vm_id = 1;
+  VmState state = 2;
+}
+
+message GetStatusRequest {
+  string vm_id = 1;
+}
+
+message GetStatusResponse {
+  string vm_id = 1;
+  VmState state = 2;
+  string error = 3;
+}
+
+enum VmState {
+  VM_STATE_UNSPECIFIED = 0;
+  VM_STATE_PENDING = 1;
+  VM_STATE_CREATING = 2;
+  VM_STATE_BOOTING = 3;
+  VM_STATE_READY = 4;
+  VM_STATE_RUNNING = 5;
+  VM_STATE_TERMINATING = 6;
+  VM_STATE_TERMINATED = 7;
+}
