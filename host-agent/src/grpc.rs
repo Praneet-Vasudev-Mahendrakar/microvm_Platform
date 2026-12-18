@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use tonic::{Request, Response, Status};
 
+use crate::lifecycle::locks::LifecycleLocks;
 use crate::lifecycle::manager::LifecycleManager;
 use crate::lifecycle::state::VmState;
 use crate::persistence::repository::VmRepository;
@@ -17,9 +18,9 @@ pub struct HostAgentService<R: VmRuntime> {
 }
 
 impl<R: VmRuntime> HostAgentService<R> {
-    pub fn new(repository: VmRepository, runtime: Arc<R>) -> Self {
+    pub fn new(repository: VmRepository, runtime: Arc<R>, locks: Arc<LifecycleLocks>) -> Self {
         Self {
-            lifecycle: LifecycleManager::new(repository.clone(), runtime),
+            lifecycle: LifecycleManager::new(repository.clone(), runtime, locks),
             repository,
         }
     }

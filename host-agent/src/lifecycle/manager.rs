@@ -1,20 +1,23 @@
-use anyhow::{Result, bail};
-use uuid::Uuid;
-
+use crate::lifecycle::locks::LifecycleLocks;
 use crate::lifecycle::state::VmState;
 use crate::persistence::repository::VmRepository;
 use crate::runtime::{VmConfig, VmRuntime};
+use anyhow::{Result, bail};
+use std::sync::Arc;
+use uuid::Uuid;
 
 pub struct LifecycleManager<R: VmRuntime> {
     repository: VmRepository,
     runtime: R,
+    locks: Arc<LifecycleLocks>,
 }
 
 impl<R: VmRuntime> LifecycleManager<R> {
-    pub fn new(repository: VmRepository, runtime: R) -> Self {
+    pub fn new(repository: VmRepository, runtime: R, locks: Arc<LifecycleLocks>) -> Self {
         Self {
             repository,
             runtime,
+            locks,
         }
     }
 
@@ -82,6 +85,8 @@ impl<R: VmRuntime> LifecycleManager<R> {
     }
 
     pub async fn terminate(&self, vm_id: &str) -> Result<()> {
+        let termination_lock = self.locks.get(&vm_id);
+        let _guard = termination_lock.lock().await;
         let mut vm = self.repository.get_vm(vm_id).await?;
 
         // Termination requests are idempotent.
@@ -149,8 +154,22 @@ impl<R: VmRuntime> LifecycleManager<R> {
             }
         }
 
-        config.vm_id = result.vm.id.clone();
-        let mut vm = result.vm;
+        // Serialize provisioning and termination for this VM.
+        let lifecycle_lock = self.locks.get(&result.vm.id);
+        let _guard = lifecycle_lock.lock().await;
+
+        // Re-read state after acquiring the lock.
+        let mut vm = self.repository.get_vm(&result.vm.id).await?;
+
+        if vm.state != VmState::Pending {
+            bail!(
+                "Cannot provision VM {} because it is now in state {:?}",
+                vm.id,
+                vm.state
+            );
+        }
+
+        config.vm_id = vm.id.clone();
 
         vm = self
             .repository
@@ -256,7 +275,11 @@ mod tests {
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
 
         let repository = VmRepository::new(pool.clone());
-        let manager = LifecycleManager::new(repository, runtime);
+        let manager = LifecycleManager::new(
+            repository,
+            runtime,
+            Arc::new(crate::lifecycle::locks::LifecycleLocks::new()),
+        );
 
         (manager, pool)
     }
@@ -489,6 +512,104 @@ mod tests {
         manager.terminate(&vm_id).await.unwrap();
 
         let state = get_state(&pool, "test-terminate-success").await;
+        assert_eq!(state, "terminated");
+    }
+
+    #[tokio::test]
+    async fn test_concurrent_termination_requests() {
+        let (manager, pool) = setup(MockRuntime::default()).await;
+
+        let vm_id = manager
+            .provision(
+                VmConfig {
+                    vm_id: String::new(),
+                    vcpu: 1,
+                    memory_mb: 128,
+                },
+                "test-concurrent-terminate",
+            )
+            .await
+            .unwrap();
+
+        let manager = std::sync::Arc::new(manager);
+
+        let manager_a = std::sync::Arc::clone(&manager);
+        let vm_id_a = vm_id.clone();
+
+        let manager_b = std::sync::Arc::clone(&manager);
+        let vm_id_b = vm_id.clone();
+
+        let request_a = tokio::spawn(async move { manager_a.terminate(&vm_id_a).await });
+
+        let request_b = tokio::spawn(async move { manager_b.terminate(&vm_id_b).await });
+
+        let result_a = request_a.await.unwrap();
+        let result_b = request_b.await.unwrap();
+
+        assert!(result_a.is_ok(), "Request A failed: {result_a:?}");
+        assert!(result_b.is_ok(), "Request B failed: {result_b:?}");
+
+        let state = get_state(&pool, "test-concurrent-terminate").await;
+
+        assert_eq!(state, "terminated");
+    }
+
+    #[tokio::test]
+    async fn test_concurrent_provision_and_termination() {
+        let (manager, pool) = setup(MockRuntime::default()).await;
+
+        let manager = std::sync::Arc::new(manager);
+
+        let manager_provision = std::sync::Arc::clone(&manager);
+
+        let provision = tokio::spawn(async move {
+            manager_provision
+                .provision(
+                    VmConfig {
+                        vm_id: String::new(),
+                        vcpu: 1,
+                        memory_mb: 128,
+                    },
+                    "test-provision-terminate-race",
+                )
+                .await
+        });
+
+        // Wait until the VM record exists.
+        let vm_id = loop {
+            let row =
+                sqlx::query_scalar::<_, String>("SELECT id FROM vms WHERE idempotency_key = ?")
+                    .bind("test-provision-terminate-race")
+                    .fetch_optional(&pool)
+                    .await
+                    .unwrap();
+
+            if let Some(id) = row {
+                break id;
+            }
+
+            tokio::task::yield_now().await;
+        };
+
+        let manager_terminate = std::sync::Arc::clone(&manager);
+        let terminate = tokio::spawn(async move { manager_terminate.terminate(&vm_id).await });
+
+        let provision_result = provision.await.unwrap();
+        let terminate_result = terminate.await.unwrap();
+
+        println!("Provision: {provision_result:?}");
+        println!("Terminate: {terminate_result:?}");
+
+        assert!(provision_result.is_ok());
+        assert!(terminate_result.is_ok());
+
+        let state =
+            sqlx::query_scalar::<_, String>("SELECT state FROM vms WHERE idempotency_key = ?")
+                .bind("test-provision-terminate-race")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+
         assert_eq!(state, "terminated");
     }
 

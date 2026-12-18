@@ -1,19 +1,22 @@
-use anyhow::Result;
-
+use crate::lifecycle::locks::LifecycleLocks;
 use crate::lifecycle::state::VmState;
 use crate::persistence::repository::{VmRecord, VmRepository};
 use crate::runtime::{RuntimeStatus, VmRuntime};
+use anyhow::Result;
+use std::sync::Arc;
 
 pub struct RecoveryManager<R: VmRuntime> {
     repository: VmRepository,
     runtime: R,
+    locks: Arc<LifecycleLocks>,
 }
 
 impl<R: VmRuntime> RecoveryManager<R> {
-    pub fn new(repository: VmRepository, runtime: R) -> Self {
+    pub fn new(repository: VmRepository, runtime: R, locks: Arc<LifecycleLocks>) -> Self {
         Self {
             repository,
             runtime,
+            locks,
         }
     }
 
@@ -30,11 +33,28 @@ impl<R: VmRuntime> RecoveryManager<R> {
 
         for state in states {
             let vms = self.repository.list_vms_by_state(state).await?;
-
             for vm in vms {
                 let vm_id = vm.id.clone();
 
-                if let Err(error) = self.reconcile_vm(vm).await {
+                let lock = self.locks.get(&vm_id);
+                let _guard = lock.lock().await;
+
+                // Reload after acquiring the lock because the listed record
+                // may have become stale while waiting.
+                let current_vm = match self.repository.get_vm(&vm_id).await {
+                    Ok(vm) => vm,
+                    Err(error) => {
+                        failures.push(format!("VM {vm_id}: failed to reload: {error:#}"));
+                        continue;
+                    }
+                };
+
+                // Another operation may already have completed this VM.
+                if !states.contains(&current_vm.state) {
+                    continue;
+                }
+
+                if let Err(error) = self.reconcile_vm(current_vm).await {
                     failures.push(format!("VM {vm_id}: {error:#}"));
                 }
             }
@@ -172,7 +192,7 @@ mod tests {
         runtime.create(&config).await.unwrap();
         runtime.boot(&config).await.unwrap();
 
-        let recovery = RecoveryManager::new(repository, runtime);
+        let recovery = RecoveryManager::new(repository, runtime, Arc::new(LifecycleLocks::new()));
         recovery.recover().await.unwrap();
 
         let state: String = sqlx::query_scalar("SELECT state FROM vms WHERE id = ?")
@@ -212,7 +232,7 @@ mod tests {
         // Simulate a crash before runtime creation:
         // database says Creating, but runtime reports Absent.
 
-        let recovery = RecoveryManager::new(repository, runtime);
+        let recovery = RecoveryManager::new(repository, runtime, Arc::new(LifecycleLocks::new()));
         recovery.recover().await.unwrap();
 
         let state: String = sqlx::query_scalar("SELECT state FROM vms WHERE id = ?")
@@ -252,7 +272,7 @@ mod tests {
             .await
             .unwrap();
 
-        let recovery = RecoveryManager::new(repository, runtime);
+        let recovery = RecoveryManager::new(repository, runtime, Arc::new(LifecycleLocks::new()));
 
         assert!(recovery.recover().await.is_err());
 
@@ -302,7 +322,7 @@ mod tests {
                 .unwrap();
         }
 
-        let recovery = RecoveryManager::new(repository, runtime);
+        let recovery = RecoveryManager::new(repository, runtime, Arc::new(LifecycleLocks::new()));
 
         // Recovery reports an error, but must process both VMs.
         assert!(recovery.recover().await.is_err());
@@ -321,5 +341,67 @@ mod tests {
 
         assert_eq!(failed_state, "terminating");
         assert_eq!(successful_state, "terminated");
+    }
+
+    #[tokio::test]
+    async fn test_recovery_waits_for_lifecycle_lock() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        let repository = VmRepository::new(pool.clone());
+        let runtime = Arc::new(MockRuntime::default());
+        let locks = Arc::new(LifecycleLocks::new());
+
+        let vm_id = "vm-recovery-lock-001";
+
+        let vm = repository
+            .create_vm(vm_id, "host-001", "recovery-lock-test")
+            .await
+            .unwrap();
+
+        repository
+            .transition_vm(vm_id, VmState::Pending, VmState::Creating, vm.generation)
+            .await
+            .unwrap();
+
+        let config = VmConfig {
+            vm_id: vm_id.to_string(),
+            vcpu: 1,
+            memory_mb: 128,
+        };
+
+        runtime.create(&config).await.unwrap();
+        runtime.boot(&config).await.unwrap();
+
+        // Hold the VM lock before recovery starts.
+        let lock = locks.get(vm_id);
+        let guard = lock.lock().await;
+
+        let recovery =
+            RecoveryManager::new(repository.clone(), Arc::clone(&runtime), Arc::clone(&locks));
+
+        let mut recovery_task = tokio::spawn(async move { recovery.recover().await });
+
+        // Recovery must remain blocked while we hold the lock.
+        let result =
+            tokio::time::timeout(std::time::Duration::from_millis(100), &mut recovery_task).await;
+
+        assert!(
+            result.is_err(),
+            "Recovery should wait for the lifecycle lock"
+        );
+
+        // Release the lock so recovery can proceed.
+        drop(guard);
+
+        recovery_task.await.unwrap().unwrap();
+
+        let recovered_vm = repository.get_vm(vm_id).await.unwrap();
+        assert_eq!(recovered_vm.state, VmState::Ready);
     }
 }

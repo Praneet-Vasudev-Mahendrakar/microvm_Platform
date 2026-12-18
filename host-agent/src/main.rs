@@ -15,6 +15,38 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tonic::transport::Server;
 
+async fn shutdown_signal() {
+    use tokio::signal;
+
+    let ctrl_c = async {
+        signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        signal::unix::signal(signal::unix::SignalKind::terminate())
+            .expect("failed to install SIGTERM handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {
+            tracing::info!("Received Ctrl+C");
+        }
+        _ = terminate => {
+            tracing::info!("Received SIGTERM");
+        }
+    }
+
+    tracing::info!("Starting graceful shutdown");
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt().with_env_filter("info").init();
@@ -28,27 +60,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let repository = VmRepository::new(pool);
     let runtime = Arc::new(MockRuntime::default());
 
-    // 2. Recover existing VMs before accepting requests.
-    let recovery = RecoveryManager::new(repository.clone(), Arc::clone(&runtime));
+    // 2. Create one shared lifecycle lock registry.
+    let lifecycle_locks = Arc::new(lifecycle::locks::LifecycleLocks::new());
+
+    // 3. Recover existing VMs before accepting requests.
+    let recovery = RecoveryManager::new(
+        repository.clone(),
+        Arc::clone(&runtime),
+        Arc::clone(&lifecycle_locks),
+    );
 
     recovery.recover().await?;
-
     tracing::info!("VM recovery completed successfully");
 
-    // 3. Construct the gRPC service.
-    let service = HostAgentService::new(repository, Arc::clone(&runtime));
+    // 4. Construct the gRPC service.
+    let service = HostAgentService::new(repository, Arc::clone(&runtime), lifecycle_locks);
 
-    // 4. Configure the listener.
+    // 5. Configure the listener.
     let address: SocketAddr = std::env::var("HOST_AGENT_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:50051".to_string())
         .parse()?;
 
     tracing::info!("Host Agent listening on {}", address);
 
-    // 5. Start serving RPC requests.
+    // 6. Start serving RPC requests.
     Server::builder()
         .add_service(HostAgentServer::new(service))
-        .serve(address)
+        .serve_with_shutdown(address, shutdown_signal())
         .await?;
 
     Ok(())
