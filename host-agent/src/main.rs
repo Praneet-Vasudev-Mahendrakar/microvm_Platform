@@ -84,10 +84,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Host Agent listening on {}", address);
 
     // 6. Start serving RPC requests.
-    Server::builder()
+    // 6. Start serving RPC requests with bounded graceful shutdown.
+    let server = Server::builder()
         .add_service(HostAgentServer::new(service))
-        .serve_with_shutdown(address, shutdown_signal())
-        .await?;
+        .serve_with_shutdown(address, shutdown_signal());
+
+    match tokio::time::timeout(std::time::Duration::from_secs(30), server).await {
+        Ok(Ok(())) => {
+            tracing::info!("Host Agent shut down gracefully");
+        }
+        Ok(Err(error)) => {
+            return Err(error.into());
+        }
+        Err(_) => {
+            tracing::error!("Graceful shutdown exceeded 30 seconds; server future timed out");
+
+            return Err("Host Agent shutdown timed out".into());
+        }
+    }
 
     Ok(())
 }
